@@ -1,0 +1,5 @@
+fastapi
+uvicorn
+firecrawl-py
+groq
+python-dotenv
