@@ -8,8 +8,8 @@
   --line-strong: rgba(255, 255, 255, 0.16);
   --line-accent: rgba(212, 249, 89, 0.42);
   --text-primary: #f5f6f8;
-  --text-secondary: #a4acb9;
-  --text-muted: #687182;
+  --text-secondary: #adb5c4;
+  --text-muted: #848e9f;
   --accent: #d4f959;
   --accent-hover: #e1ff78;
   --accent-soft: rgba(212, 249, 89, 0.11);
@@ -300,8 +300,8 @@ select:focus-visible {
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
   align-items: center;
   gap: 3.5rem;
-  padding: 5.5rem 0 4.5rem;
-  min-height: calc(100vh - 150px);
+  padding: 3.5rem 0 3.75rem;
+  min-height: calc(100vh - 180px);
 }
 
 .hero-copy {

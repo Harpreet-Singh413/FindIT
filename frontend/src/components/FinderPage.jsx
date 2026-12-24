@@ -15,8 +15,8 @@ import {
 
 const COURSE_SUGGESTIONS = ["B.Tech CSE", "B.Tech ECE", "BCA", "MCA", "B.Sc CS", "MBA"];
 const ROLE_SUGGESTIONS = [
-  "Backend Developer",
-  "Frontend Engineer",
+  "Backend",
+  "Frontend",
   "Full Stack",
   "SDE",
   "Data Analyst",
