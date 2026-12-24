@@ -1,80 +1,160 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, LogoMark } from "./components/Icons.jsx";
+import LandingPage from "./components/LandingPage.jsx";
+import FinderPage from "./components/FinderPage.jsx";
+
+function getInitialView() {
+  return window.location.hash === "#/find" ? "find" : "landing";
+}
 
 export default function App() {
+  const [view, setView] = useState(getInitialView);
   const [form, setForm] = useState({
-    course: "", passout_year: new Date().getFullYear(), role: "", location: "India", kind: "job",
+    course: "",
+    passout_year: new Date().getFullYear(),
+    role: "",
+    location: "India",
+    kind: "job",
   });
   const [result, setResult] = useState(null);
+  const [lastKind, setLastKind] = useState("job");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const bind = (name) => ({
-    value: form[name],
-    onChange: (e) => setForm({ ...form, [name]: e.target.value }),
-  });
+  useEffect(() => {
+    const onHashChange = () => {
+      setView(getInitialView());
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
-  async function submit(e) {
+  function navigate(nextView) {
+    setView(nextView);
+    const nextHash = nextView === "find" ? "#/find" : "#/";
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function scrollToSteps() {
+    document.getElementById("how-it-works")?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  async function handleSearch(e) {
     e.preventDefault();
     setLoading(true);
     setError("");
     setResult(null);
+    const currentKind = form.kind;
     try {
       const res = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, passout_year: Number(form.passout_year) }),
+        body: JSON.stringify({
+          ...form,
+          passout_year: Number(form.passout_year),
+        }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Search failed. Check the backend terminal.");
+      if (!res.ok) {
+        throw new Error(
+          typeof data.detail === "string"
+            ? data.detail
+            : "Search failed. Check the backend terminal."
+        );
+      }
+      setLastKind(currentKind);
       setResult(data);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Unable to reach the backend. Make sure it is running on port 8000.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <main>
-      <h1>Find openings for your batch</h1>
-      <form onSubmit={submit}>
-        <label>Course<input required minLength="2" placeholder="B.Tech CSE" {...bind("course")} /></label>
-        <label>Passout year<input required type="number" min="2000" max="2040" {...bind("passout_year")} /></label>
-        <label>Preferred role<input placeholder="Backend developer" {...bind("role")} /></label>
-        <label>Location<input {...bind("location")} /></label>
-        <label>Looking for
-          <select {...bind("kind")}>
-            <option value="job">Jobs</option>
-            <option value="internship">Internships</option>
-          </select>
-        </label>
-        <button disabled={loading}>{loading ? "Searching…" : "Find openings"}</button>
-      </form>
-
-      <div aria-live="polite">
-        {loading && <p>Reading career pages. This can take a few minutes.</p>}
-        {error && <p className="error">{error}</p>}
-        {result && (
-          <p>
-            {result.jobs.length} openings from {result.pages_checked} pages.
-            {result.pages_failed > 0 && ` ${result.pages_failed} pages could not be processed.`}
-            {result.jobs.length === 0 && " Try a broader role or location."}
-          </p>
-        )}
+    <div className="app-shell">
+      <div className="ambient-backdrop" aria-hidden="true">
+        <div className="ambient-grid" />
+        <div className="ambient-noise" />
       </div>
 
-      <ul>
-        {result?.jobs.map((j, i) => (
-          <li key={i}>
-            <div>
-              <h2>{j.title}</h2>
-              <p>{j.company}, {j.location}</p>
-              <p className="muted">Eligibility: {j.eligibility}</p>
-            </div>
-            <a href={j.apply_url} target="_blank" rel="noreferrer">View opening</a>
-          </li>
-        ))}
-      </ul>
-    </main>
+      <header className="navbar">
+        <div className="navbar-inner">
+          <button
+            type="button"
+            className="brand"
+            onClick={() => navigate("landing")}
+            aria-label="FindIT home"
+          >
+            <span className="brand-mark">
+              <LogoMark size={17} />
+            </span>
+            <span>
+              Find<span className="brand-it">IT</span>
+            </span>
+          </button>
+
+          <nav className="nav-actions" aria-label="Primary">
+            {view === "landing" ? (
+              <>
+                <button
+                  type="button"
+                  className="nav-link hide-mobile"
+                  onClick={scrollToSteps}
+                >
+                  How it works
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={() => navigate("find")}
+                >
+                  <span>Find It</span>
+                  <ArrowRight size={15} />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => navigate("landing")}
+              >
+                <ArrowLeft size={15} />
+                <span>Home</span>
+              </button>
+            )}
+          </nav>
+        </div>
+      </header>
+
+      {view === "landing" ? (
+        <LandingPage onFindIt={() => navigate("find")} onScrollSteps={scrollToSteps} />
+      ) : (
+        <FinderPage
+          form={form}
+          setForm={setForm}
+          result={result}
+          lastKind={lastKind}
+          error={error}
+          loading={loading}
+          onSubmit={handleSearch}
+        />
+      )}
+
+      <footer className="footer">
+        <div className="footer-inner">
+          <span className="footer-brand">
+            <LogoMark size={15} />
+            <span>
+              Find<span className="brand-it">IT</span>
+            </span>
+          </span>
+          <span>Live career page discovery · Direct verified job links</span>
+        </div>
+      </footer>
+    </div>
   );
 }
