@@ -3,6 +3,8 @@ import { ArrowLeft, ArrowRight, LogoMark } from "./components/Icons.jsx";
 import LandingPage from "./components/LandingPage.jsx";
 import FinderPage from "./components/FinderPage.jsx";
 
+const API_BASE = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+
 function getInitialView() {
   return window.location.hash === "#/find" ? "find" : "landing";
 }
@@ -49,7 +51,7 @@ export default function App() {
     setResult(null);
     const currentKind = form.kind;
     try {
-      const res = await fetch("/api/search", {
+      const res = await fetch(`${API_BASE}/api/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -62,13 +64,13 @@ export default function App() {
         throw new Error(
           typeof data.detail === "string"
             ? data.detail
-            : "Search failed. Check the backend terminal."
+            : `Search failed (HTTP ${res.status}). Check your backend service and logs.`
         );
       }
       setLastKind(currentKind);
       setResult(data);
     } catch (err) {
-      setError(err.message || "Unable to reach the backend. Make sure it is running on port 8000.");
+      setError(err.message || "Unable to reach the backend API.");
     } finally {
       setLoading(false);
     }
