@@ -1,0 +1,27 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Version control & IDE
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Local test / docs / Docker files
+test_*.py
+README.md
+*.md
+Dockerfile
+.dockerignore

@@ -4,6 +4,7 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from firecrawl import Firecrawl
 from firecrawl.v2.types import ScrapeOptions
 from groq import Groq
@@ -11,7 +12,28 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-app = FastAPI()
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()
+]
+
+app = FastAPI(title="FindIT API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS or ["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/")
+def root():
+    return {"service": "FindIT API", "status": "ok"}
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
 
 class Profile(BaseModel):
