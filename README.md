@@ -109,6 +109,10 @@ python test_fc.py
 | `GROQ_API_KEY` | Yes | — | API key used for query generation and job extraction. |
 | `GROQ_MODEL` | No | `openai/gpt-oss-120b` | Groq chat completion model name. |
 | `ALLOWED_ORIGINS` | No | `*` | Comma-separated CORS origins (set to your frontend URL in production; `backend/.env.example` sets `http://localhost:5173`). |
+| `RATE_LIMIT_PER_MINUTE` | No | `3` | Max `POST /api/search` requests per client IP per minute (`0` disables). |
+| `RATE_LIMIT_PER_HOUR` | No | `15` | Max `POST /api/search` requests per client IP per hour (`0` disables). |
+| `RATE_LIMIT_GLOBAL_PER_DAY` | No | `100` | Max `POST /api/search` requests across all users in a rolling 24-hour window (`0` disables). |
+| `MAX_CONCURRENT_SEARCHES` | No | `2` | Max simultaneous in-flight searches (`0` disables). |
 
 ### Frontend (`frontend/.env`)
 
@@ -200,4 +204,4 @@ Deploy the built `frontend/dist` bundle with `VITE_API_URL` set to your deployed
 ## Notes
 
 - **Do not commit `.env` files.**
-- **No authentication or rate limiting:** The API has no built-in login or rate limit. Protect or restrict access before exposing it publicly, since each search consumes Firecrawl and Groq API credits.
+- **In-memory rate limiting:** `POST /api/search` enforces per-IP minute/hour limits, a global rolling 24-hour cap, and a concurrency limit (health checks at `/` and `/health` are exempt). Because state is kept in memory, limits reset on restart and are per worker/replica—use Redis if you scale horizontally.

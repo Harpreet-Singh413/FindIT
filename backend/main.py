@@ -1,9 +1,10 @@
-import json, os, re
+import json, math, os, re, threading, time
+from collections import deque
 from datetime import date
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from firecrawl import Firecrawl
 from firecrawl.v2.types import ScrapeOptions
@@ -16,6 +17,143 @@ ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()
 ]
 
+
+def _env_nonneg_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(0, int(raw.strip()))
+    except ValueError:
+        return default
+
+
+RATE_LIMIT_PER_MINUTE = _env_nonneg_int("RATE_LIMIT_PER_MINUTE", 3)
+RATE_LIMIT_PER_HOUR = _env_nonneg_int("RATE_LIMIT_PER_HOUR", 15)
+RATE_LIMIT_GLOBAL_PER_DAY = _env_nonneg_int("RATE_LIMIT_GLOBAL_PER_DAY", 100)
+MAX_CONCURRENT_SEARCHES = _env_nonneg_int("MAX_CONCURRENT_SEARCHES", 2)
+
+_MINUTE_SECONDS = 60.0
+_HOUR_SECONDS = 3600.0
+_DAY_SECONDS = 86400.0
+_MAX_TRACKED_IPS = 2000
+
+_rate_lock = threading.Lock()
+_ip_hits: dict[str, deque[float]] = {}
+_global_day_hits: deque[float] = deque()
+_search_semaphore = (
+    threading.Semaphore(MAX_CONCURRENT_SEARCHES)
+    if MAX_CONCURRENT_SEARCHES > 0
+    else None
+)
+
+
+def _prune_deque(dq: deque[float], cutoff: float) -> None:
+    while dq and dq[0] <= cutoff:
+        dq.popleft()
+
+
+def _retry_after_seconds(dq: deque[float], now: float, window: float) -> int:
+    if not dq:
+        return 1
+    return max(1, math.ceil(window - (now - dq[0])))
+
+
+def _check_limits_locked(ip: str, now: float) -> tuple[str, int] | None:
+    """Return (error_detail, retry_after_seconds) if a limit is hit, else None."""
+    hour_cutoff = now - _HOUR_SECONDS
+    minute_cutoff = now - _MINUTE_SECONDS
+    day_cutoff = now - _DAY_SECONDS
+
+    _prune_deque(_global_day_hits, day_cutoff)
+    if len(_ip_hits) > _MAX_TRACKED_IPS:
+        stale_ips = [k for k, v in _ip_hits.items() if not v or v[-1] <= hour_cutoff]
+        for k in stale_ips:
+            del _ip_hits[k]
+
+    hits = _ip_hits.get(ip)
+    if hits is not None:
+        _prune_deque(hits, hour_cutoff)
+        if not hits:
+            del _ip_hits[ip]
+            hits = None
+
+    if RATE_LIMIT_PER_MINUTE > 0 and hits:
+        recent_minute = [t for t in hits if t > minute_cutoff]
+        if len(recent_minute) >= RATE_LIMIT_PER_MINUTE:
+            retry_after = max(1, math.ceil(_MINUTE_SECONDS - (now - recent_minute[0])))
+            return (
+                f"Too many searches. Limit is {RATE_LIMIT_PER_MINUTE} per minute. "
+                f"Please wait {retry_after}s and try again.",
+                retry_after,
+            )
+
+    if RATE_LIMIT_PER_HOUR > 0 and hits and len(hits) >= RATE_LIMIT_PER_HOUR:
+        retry_after = _retry_after_seconds(hits, now, _HOUR_SECONDS)
+        wait_min = max(1, math.ceil(retry_after / 60))
+        return (
+            f"Hourly search limit reached ({RATE_LIMIT_PER_HOUR}/hour). "
+            f"Please try again in about {wait_min} minute(s).",
+            retry_after,
+        )
+
+    if RATE_LIMIT_GLOBAL_PER_DAY > 0 and len(_global_day_hits) >= RATE_LIMIT_GLOBAL_PER_DAY:
+        retry_after = _retry_after_seconds(_global_day_hits, now, _DAY_SECONDS)
+        return (
+            "Daily search quota has been reached. Please try again later.",
+            retry_after,
+        )
+
+    return None
+
+
+def _acquire_search_slot(request: Request) -> None:
+    ip = request.client.host if request.client and request.client.host else "unknown"
+
+    with _rate_lock:
+        violation = _check_limits_locked(ip, time.monotonic())
+        if violation:
+            detail, retry_after = violation
+            raise HTTPException(
+                status_code=429,
+                detail=detail,
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    if _search_semaphore is not None and not _search_semaphore.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many searches are running right now. Please try again shortly.",
+            headers={"Retry-After": "15"},
+        )
+
+    try:
+        with _rate_lock:
+            now = time.monotonic()
+            violation = _check_limits_locked(ip, now)
+            if violation:
+                detail, retry_after = violation
+                raise HTTPException(
+                    status_code=429,
+                    detail=detail,
+                    headers={"Retry-After": str(retry_after)},
+                )
+            if RATE_LIMIT_PER_MINUTE > 0 or RATE_LIMIT_PER_HOUR > 0:
+                hits = _ip_hits.setdefault(ip, deque())
+                hits.append(now)
+            if RATE_LIMIT_GLOBAL_PER_DAY > 0:
+                _global_day_hits.append(now)
+    except Exception:
+        if _search_semaphore is not None:
+            _search_semaphore.release()
+        raise
+
+
+def _release_search_slot() -> None:
+    if _search_semaphore is not None:
+        _search_semaphore.release()
+
+
 app = FastAPI(title="FindIT API")
 app.add_middleware(
     CORSMiddleware,
@@ -23,6 +161,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
 
 @app.api_route("/", methods=["GET", "HEAD"])
@@ -418,32 +557,36 @@ PAGE:
 
 
 @app.post("/api/search")
-def search(p: Profile):
+def search(request: Request, p: Profile):
     if not os.getenv("FIRECRAWL_API_KEY") or not os.getenv("GROQ_API_KEY"):
         raise HTTPException(500, "Add FIRECRAWL_API_KEY and GROQ_API_KEY to backend/.env")
-    fc = Firecrawl(api_key=os.getenv("FIRECRAWL_API_KEY"))
-    llm = Groq(max_retries=5)  # retries help with free-tier rate limits
+    _acquire_search_slot(request)
     try:
-        pages = search_pages(fc, make_queries(llm, p))
-    except Exception as e:
-        raise HTTPException(502, f"Search could not start: {e}")
-    if not pages:
-        raise HTTPException(502, "No pages could be read. Check your Firecrawl key and credits.")
-
-    found, failed, filtered_out = {}, 0, 0
-    for url, text in pages.items():
+        fc = Firecrawl(api_key=os.getenv("FIRECRAWL_API_KEY"))
+        llm = Groq(max_retries=5)  # retries help with free-tier rate limits
         try:
-            for j in extract_jobs(llm, p, url, text):
-                if not matches_location(j.get("location", ""), p.location, j.get("eligibility", "")):
-                    filtered_out += 1
-                    continue
-                found[(j.get("title"), j.get("company"))] = j
+            pages = search_pages(fc, make_queries(llm, p))
         except Exception as e:
-            failed += 1
-            print("Extraction failed:", url, e)
-    return {
-        "jobs": list(found.values()),
-        "pages_checked": len(pages) - failed,
-        "pages_failed": failed,
-        "filtered_out": filtered_out,
-    }
+            raise HTTPException(502, f"Search could not start: {e}")
+        if not pages:
+            raise HTTPException(502, "No pages could be read. Check your Firecrawl key and credits.")
+
+        found, failed, filtered_out = {}, 0, 0
+        for url, text in pages.items():
+            try:
+                for j in extract_jobs(llm, p, url, text):
+                    if not matches_location(j.get("location", ""), p.location, j.get("eligibility", "")):
+                        filtered_out += 1
+                        continue
+                    found[(j.get("title"), j.get("company"))] = j
+            except Exception as e:
+                failed += 1
+                print("Extraction failed:", url, e)
+        return {
+            "jobs": list(found.values()),
+            "pages_checked": len(pages) - failed,
+            "pages_failed": failed,
+            "filtered_out": filtered_out,
+        }
+    finally:
+        _release_search_slot()
